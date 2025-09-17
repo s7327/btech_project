@@ -62,6 +62,74 @@ const AIHealthAnalyzer = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-blue-50 to-white p-6">
+      <style jsx>{`
+        .lab-analysis-content .lab-visualization-section {
+          background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+          color: white;
+          padding: 20px;
+          border-radius: 12px;
+          margin: 20px 0;
+          box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+        }
+        
+        .lab-analysis-content .lab-visualization-section h3 {
+          color: white;
+          margin-bottom: 15px;
+          display: flex;
+          align-items: center;
+        }
+        
+        .lab-analysis-content .chart-container {
+          background: white;
+          padding: 15px;
+          border-radius: 8px;
+          margin-top: 15px;
+          box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        }
+        
+        .lab-analysis-content .chart-container img {
+          width: 100%;
+          height: auto;
+          border-radius: 6px;
+        }
+        
+        .lab-analysis-content .abnormal-results {
+          background: #fff3cd;
+          border: 1px solid #ffeaa7;
+          padding: 15px;
+          border-radius: 8px;
+          margin-top: 15px;
+        }
+        
+        .lab-analysis-content .abnormal-results h4 {
+          color: #856404;
+          margin-bottom: 10px;
+        }
+        
+        .lab-analysis-content .abnormal-results ul {
+          list-style-type: none;
+          padding-left: 0;
+        }
+        
+        .lab-analysis-content .abnormal-results li {
+          padding: 8px 0;
+          border-bottom: 1px solid #f8d7da;
+          color: #721c24;
+        }
+        
+        .lab-analysis-content .abnormal-results li:last-child {
+          border-bottom: none;
+        }
+        
+        .lab-analysis-content .lab-note {
+          background: #e3f2fd;
+          border: 1px solid #90caf9;
+          padding: 15px;
+          border-radius: 8px;
+          margin-top: 15px;
+          color: #1565c0;
+        }
+      `}</style>
       <div className="max-w-3xl mx-auto bg-white rounded-lg shadow-lg overflow-hidden">
         <div className="bg-blue-600 p-6 text-white">
           <h1 className="text-3xl font-bold flex items-center">
@@ -134,7 +202,7 @@ const AIHealthAnalyzer = () => {
 
           {/* Response Area */}
           {response && (
-            <div className="mt-8 bg-gray-50 p-6 rounded-lg border border-gray-200 shadow-inner"> {/* Adjusted styling */}
+            <div className="mt-8 bg-gray-50 p-6 rounded-lg border border-gray-200 shadow-inner">
               <h2 className="text-xl font-semibold mb-4 text-gray-800 flex items-center">
                 {/* Result Icon SVG */}
                  <svg className="w-6 h-6 text-blue-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -142,7 +210,7 @@ const AIHealthAnalyzer = () => {
               </h2>
               {/* Render response using dangerouslySetInnerHTML */}
               <div
-                className="prose prose-blue max-w-none text-gray-700" // Ensure Tailwind prose plugin is set up if using these classes
+                className="prose prose-blue max-w-none text-gray-700 lab-analysis-content"
                 dangerouslySetInnerHTML={{ __html: response }}
               />
             </div>

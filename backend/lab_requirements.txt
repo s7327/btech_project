@@ -1,0 +1,19 @@
+# Lab Report Visualization Dependencies
+# Install with: pip install -r lab_requirements.txt
+
+# PDF processing
+pdfplumber>=0.9.0
+PyPDF2>=3.0.1
+
+# Data visualization
+matplotlib>=3.7.0
+numpy>=1.24.0
+
+# Optional: Enhanced PDF processing
+pymupdf>=1.23.0
+
+# Optional: Data manipulation
+pandas>=2.0.0
+
+# Optional: Image processing (if needed for chart enhancements)
+Pillow>=10.0.0
