@@ -1,197 +1,143 @@
+// backend/routes/analyseRoute.js
+
 import express from "express";
 import multer from "multer";
 import fs from "fs";
 import path from "path";
 import dotenv from "dotenv";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, HarmCategory, HarmBlockThreshold } from "@google/generative-ai";
 import sanitizeHtml from "sanitize-html";
 import pdfParse from "pdf-parse";
+import authUser from "../middleware/authUser.js";
 
 dotenv.config();
 
 const router = express.Router();
 const upload = multer({ dest: "uploads/" });
 
+const conversationStore = new Map();
+
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
-const VISION_MODEL = "gemini-2.5-pro";
-const TEXT_MODEL = "gemini-2.5-flash";
+const safetySettings = [
+    { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+    { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_NONE },
+    { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_NONE },
+    { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+];
 
-//  Prompt generator
-const getPromptForFile = (fileType) => {
-  if (fileType === "pdf") {
-    return `
-You are an expert in clinical report evaluation. Analyze the uploaded **PDF health report** and return details in this format:
-
-**1.  Patient Metadata**
-- Patient Name:
-- Age / Sex:
-- Report Date:
-- Report Type:
-
-**2.  Report Summary**
-- Key tests & values (e.g., Hemoglobin, WBC, Glucose, etc.)
-- Abnormal findings with range comparisons
-
-**3.  Doctor's Impression**
-- Diagnosis summary
-- Urgent remarks
-
-**4.  Recommendations**
-- Further tests (if needed)
-- Lifestyle or clinical suggestions
-
-_Do not generate fake data if not available._
-    `;
-  } else {
-    return `
-You are a clinical AI assistant trained to interpret **radiology imaging reports**, including MRI, CT, PET, and X-ray.
-
-Analyze the uploaded **medical image** and summarize using this format:
-
-**1.  Patient & Study Metadata**
-- Age / Sex:
-- Study Date (if visible):
-- Modality: MRI / CT / X-ray / PET
-- Body Region:
-- Imaging Sequence / Technique:
-
-**2.  Clinical Indication**
-- Reason for scan (if visible or inferable)
-
-**3. Imaging Findings**
-- General Impression:
-- Lesions / Abnormalities:
-  - Location, Size, Description
-- Mass Effect / Edema:
-- Contrast Enhancement (if any):
-
-**4.  Conclusion**
-- Final impression
-- Urgency
-
-**5.  Recommendations**
-- Follow-up actions or specialist consultation
-
-_If image is blurry or unclear, respond with: "Unable to determine due to image quality."_
-    `;
-  }
+// This helper function remains the same.
+const fileToGenerativePart = (buffer, mimeType) => {
+    return {
+        inlineData: { data: buffer.toString("base64"), mimeType },
+    };
 };
 
-// 📤 File Upload & Analysis Route
-router.post("/", upload.single("file"), async (req, res) => {
-  try {
-    const query = req.body.query || "Analyze this file.";
-    const file = req.file;
-    let resultText = "";
+// --- CONVERSATIONAL ANALYSIS ROUTE ---
+router.post("/", authUser, upload.single("file"), async (req, res) => {
+    try {
+        const query = req.body.query;
+        const file = req.file;
+        const userId = req.userId;
 
-    if (file) {
-      const filePath = path.resolve(file.path);
-      const ext = path.extname(file.originalname).toLowerCase();
+        if (!query && !file) {
+            return res.status(400).json({ message: "A query or file is required." });
+        }
 
-      const mimeType =
-        ext === ".jpg" || ext === ".jpeg"
-          ? "image/jpeg"
-          : ext === ".png"
-          ? "image/png"
-          : null;
+        let chatSession;
+        if (conversationStore.has(userId)) {
+            chatSession = conversationStore.get(userId);
+        } else {
+            // ===================================================================
+            // === NEW SYSTEM PROMPT, INSPIRED BY YOUR DETAILED REFERENCE ===
+            // ===================================================================
+            const initialPrompt = `
+You are a multimodal AI medical assistant. Your role is to provide structured, safe, and professional preliminary guidance based on user input, which can be free-text symptoms, uploaded PDF medical reports, or uploaded medical images (JPG/PNG).
 
-      const fileType = ext === ".pdf" ? "pdf" : "image";
-      const systemPrompt = getPromptForFile(fileType);
+---
+### Core Workflow
+1.  **Analyze Input:** First, determine if the user has provided text, a PDF, or an image.
+2.  **Engage Conversationally:** If the input is only text symptoms, your first step is to ask **one single, clarifying question** to get more information. Do not list multiple questions. After a few conversational turns, provide a structured analysis.
+3.  **Analyze Files Directly:** If a PDF or image is provided, your primary task is to analyze it. Use the provided text query to add context to your file analysis.
 
-      //  Image Analysis
-      if (mimeType) {
-        const imageBuffer = await fs.promises.readFile(filePath);
-        const base64Image = imageBuffer.toString("base64");
+---
+### Response Structure
+Your responses must be professional, empathetic, and highly structured. Use headings, bullet points, and clear formatting. Avoid long paragraphs. A typical analysis should include:
+-   **Summary of Input:** Briefly state what you are analyzing (e.g., "Analyzing the provided chest X-ray and your query about a persistent cough.").
+-   **Observations / Key Findings:** Detail your findings from the text or file.
+-   **Possible Considerations:** Based on the findings, list potential causes or areas of concern.
+-   **Suggested Next Steps:** Recommend actions, such as specific questions to ask a doctor or types of follow-up tests.
 
-        const model = genAI.getGenerativeModel({ model: VISION_MODEL });
-        const result = await model.generateContent({
-          contents: [
-            {
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: mimeType,
-                    data: base64Image,
-                  },
-                },
-                {
-                  text: `${systemPrompt}\n\n${query}`,
-                },
-              ],
-            },
-          ],
-          generationConfig: { temperature: 0 },
+---
+### Safety & Ethics (Mandatory)
+1.  **You are NOT a doctor.** You cannot provide a diagnosis.
+2.  **Disclaimer:** You MUST end every single response with this exact disclaimer:
+    "⚠️ Disclaimer: I am not a medical professional. This is a preliminary analysis and not a substitute for medical advice. Please consult a qualified doctor for an accurate diagnosis and treatment."
+            `;
+            chatSession = model.startChat({
+                history: [
+                    { role: "user", parts: [{ text: initialPrompt }] },
+                    { role: "model", parts: [{ text: "I understand my role as a structured, multimodal AI medical assistant. I will adhere to the specified workflows and safety protocols, including the mandatory disclaimer. I am ready to assist." }] }
+                ],
+                safetySettings,
+            });
+            conversationStore.set(userId, chatSession);
+        }
+
+        // The user's current message (text and/or file) is prepared here
+        const userMessageParts = [];
+        
+        // Add the text query first, if it exists
+        if (query) {
+            userMessageParts.push({ text: query });
+        }
+
+        // If a file exists, process it and add it to the message parts
+        if (file) {
+            const filePath = path.resolve(file.path);
+            const fileBuffer = await fs.promises.readFile(filePath);
+
+            if (file.mimetype === "application/pdf") {
+                const data = await pdfParse(fileBuffer);
+                // Add context and the extracted text for the AI
+                userMessageParts.push({ text: `\n\n--- Analyzing Uploaded PDF Report ---\n${data.text}\n--- End of Report ---` });
+            } else if (file.mimetype === "image/jpeg" || file.mimetype === "image/png") {
+                const imagePart = fileToGenerativePart(fileBuffer, file.mimetype);
+                // Add the image data directly
+                userMessageParts.push(imagePart);
+            }
+            // Clean up the temporary file
+            await fs.promises.unlink(filePath);
+        } else if (!query) {
+             // This case handles a file upload without any accompanying text query
+             userMessageParts.push({ text: "Please analyze the attached file." });
+        }
+
+        // Send the complete message (with text and/or file parts) to the chat session
+        const result = await chatSession.sendMessage(userMessageParts);
+        let resultText = result.response.text();
+
+        // Format the response for HTML display
+        const formattedResponse = resultText
+            .replace(/### (.*?)\n/g, '<h3><strong>$1</strong></h3>') // For ### Headings
+            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') // For **Bold**
+            .replace(/\* (.*?)\n/g, '<li>$1</li>') // For * list items
+            .replace(/(\n<li>)/g, '<li>') // Clean up extra newlines before lists
+            .replace(/(<\/li>)(?!<li>)/g, '</li></ul>') // Close <ul> after last <li>
+            .replace(/(<li>)(?!<ul)/g, '<ul><li>') // Open <ul> before first <li>
+            .replace(/\n/g, '<br>');
+        
+        const safeHtml = sanitizeHtml(formattedResponse, {
+            allowedTags: sanitizeHtml.defaults.allowedTags.concat(["img", "br", "strong", "em", "div", "h3", "ul", "li"]),
+            allowedAttributes: { "*": ["style", "class"] },
         });
 
-        resultText = (await result.response).text();
-      }
-
-      //  PDF Analysis
-      else if (ext === ".pdf") {
-        const fileBuffer = await fs.promises.readFile(filePath);
-        const data = await pdfParse(fileBuffer);
-        const fileText = data.text;
-
-        const model = genAI.getGenerativeModel({ model: TEXT_MODEL });
-        const result = await model.generateContent({
-          contents: [
-            {
-              parts: [
-                {
-                  text: `${systemPrompt}\n\nHere is the report content:\n${fileText}`,
-                },
-              ],
-            },
-          ],
-          generationConfig: { temperature: 0 },
-        });
-
-        resultText = (await result.response).text();
-      }
-
-      // 🧹 Clean up uploaded file
-      await fs.promises.unlink(filePath);
+        res.json({ response: safeHtml });
+    } catch (err) {
+        console.error("Gemini error:", err);
+        res.status(500).json({ error: "Failed to analyze using Gemini." });
     }
-
-    //  Text-only Query
-    else {
-      const systemPrompt = getPromptForFile("text");
-      const model = genAI.getGenerativeModel({ model: TEXT_MODEL });
-      const result = await model.generateContent({
-        contents: [
-          {
-            parts: [
-              {
-                text: `${systemPrompt}\n\n${query}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: { temperature: 0 },
-      });
-
-      resultText = (await result.response).text();
-    }
-
-    //  Clean and convert markdown to safe HTML
-    const formattedResponse = resultText
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\n\n/g, "<br><br>")
-      .replace(/\n/g, "<br>");
-
-    const safeHtml = sanitizeHtml(formattedResponse, {
-      allowedTags: sanitizeHtml.defaults.allowedTags.concat(["img", "br"]),
-      allowedAttributes: {
-        "*": ["style"],
-      },
-    });
-
-    res.json({ response: safeHtml });
-  } catch (err) {
-    console.error("Gemini error:", err);
-    res.status(500).json({ error: "Failed to analyze using Gemini." });
-  }
 });
 
 export default router;
