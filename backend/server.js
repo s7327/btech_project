@@ -6,6 +6,7 @@ import "dotenv/config";
 import jwt from 'jsonwebtoken';
 import http from "http";
 import { Server } from "socket.io";
+import summaryRoute from "./routes/summaryRoute.js";
 
 // DB and Cloudinary Config
 import connectDB from "./config/mongodb.js";
@@ -159,7 +160,7 @@ app.use("/api/doctor", doctorRouter);
 app.use("/api/search-doctors", fetchDoctorRouter);
 app.use("/api/analyze", analyzeRoute); // Prefix with /api if needed
 app.use('/api/chats', chatApiRouter);
-
+app.use("/api/summary", summaryRoute);
 // --- Test Route ---
 app.get("/", (req, res) => {
     res.send("API Working");

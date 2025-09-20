@@ -1,6 +1,6 @@
-import React, { useState, useContext } from "react"; // Import useContext
+import React, { useState, useContext, useEffect } from "react";
 import axios from "axios";
-import { AppContext } from "../context/AppContext"; // Adjust path if needed
+import { AppContext } from "../context/AppContext";
 
 const AIHealthAnalyzer = () => {
   const [file, setFile] = useState(null);
@@ -8,15 +8,56 @@ const AIHealthAnalyzer = () => {
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sessionId, setSessionId] = useState("");
+  const [summary, setSummary] = useState("");
+  const [followUpQuestion, setFollowUpQuestion] = useState("");
+  const [conversationHistory, setConversationHistory] = useState([]);
 
   // Get backendUrl from context
   const { backendUrl } = useContext(AppContext);
+
+  // Generate a session ID when component mounts
+  useEffect(() => {
+    setSessionId(`session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);
+  }, []);
 
   const handleFileChange = (e) => {
     const selectedFile = e.target.files[0];
     if (selectedFile) {
       setFile(selectedFile);
       setFileName(selectedFile.name);
+    }
+  };
+
+  const handleSummarize = async (text) => {
+    try {
+      const summaryResponse = await axios.post(`${backendUrl}/api/summary/summarize`, {
+        text,
+        sessionId
+      });
+      setSummary(summaryResponse.data.summary);
+      setConversationHistory(prev => [...prev, { type: 'summary', content: summaryResponse.data.summary }]);
+      return summaryResponse.data.summary;
+    } catch (error) {
+      console.error("Summary error:", error);
+      throw error;
+    }
+  };
+
+  const handleFollowUpQuestion = async (question) => {
+    try {
+      const questionResponse = await axios.post(`${backendUrl}/api/summary/question`, {
+        question,
+        sessionId
+      });
+      setConversationHistory(prev => [...prev, 
+        { type: 'question', content: question },
+        { type: 'answer', content: questionResponse.data.answer }
+      ]);
+      return questionResponse.data.answer;
+    } catch (error) {
+      console.error("Question error:", error);
+      throw error;
     }
   };
 
@@ -45,6 +86,13 @@ const AIHealthAnalyzer = () => {
       // --- Use the constructed apiUrl ---
       const res = await axios.post(apiUrl, formData);
       setResponse(res.data.response);
+      
+      // After getting the initial analysis, generate a summary
+      try {
+        await handleSummarize(res.data.response);
+      } catch (error) {
+        console.error("Failed to generate summary:", error);
+      }
     } catch (error) {
       console.error("Analysis API Error:", error.response || error.message || error); // Log detailed error
       // Provide more specific feedback if possible
@@ -102,49 +150,155 @@ const AIHealthAnalyzer = () => {
               </div>
             </div>
 
-            <div>
-              <label className="block text-gray-700 font-medium mb-2">
-                Health Query
-              </label>
-              <textarea
-                rows="4"
-                placeholder="Type your medical question here..."
-                className="w-full p-4 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              ></textarea>
-            </div>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-gray-700 font-medium mb-2">
+                  Ask AI Assistant
+                </label>
+                <textarea
+                  rows="4"
+                  placeholder={response ? "Ask a follow-up question about the analysis..." : "Type your medical question here..."}
+                  className="w-full p-4 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                  value={query || followUpQuestion}
+                  onChange={(e) => {
+                    if (response) {
+                      setFollowUpQuestion(e.target.value);
+                    } else {
+                      setQuery(e.target.value);
+                    }
+                  }}
+                ></textarea>
+              </div>
 
-            <button
-              type="submit"
-              className="w-full py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center justify-center"
-              disabled={loading}
-            >
-              {loading ? (
-                <>
-                  {/* Loading Spinner SVG */}
-                   <svg className="animate-spin -ml-1 mr-2 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                  Analyzing...
-                </>
-              ) : (
-                "Analyze with AI"
-              )}
-            </button>
+              <button
+                onClick={async (e) => {
+                  if (response && followUpQuestion) {
+                    // Handle follow-up question
+                    e.preventDefault();
+                    setLoading(true);
+                    try {
+                      await handleFollowUpQuestion(followUpQuestion);
+                      setFollowUpQuestion("");
+                    } catch (error) {
+                      console.error("Follow-up error:", error);
+                    }
+                    setLoading(false);
+                  } else {
+                    // Handle initial analysis
+                    handleSubmit(e);
+                  }
+                }}
+                type={response ? "button" : "submit"}
+                className="w-full py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center justify-center"
+                disabled={loading || (!file && !query && !followUpQuestion)}
+              >
+                {loading ? (
+                  <>
+                    <svg className="animate-spin -ml-1 mr-2 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    {response ? "Processing..." : "Analyzing..."}
+                  </>
+                ) : (
+                  <>
+                    {response ? (
+                      <>
+                        <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-4l-4 4z"></path>
+                        </svg>
+                        Ask Follow-up Question
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        Analyze with AI
+                      </>
+                    )}
+                  </>
+                )}
+              </button>
+            </div>
           </form>
 
           {/* Response Area */}
-          {response && (
-            <div className="mt-8 bg-gray-50 p-6 rounded-lg border border-gray-200 shadow-inner"> {/* Adjusted styling */}
+          {(response || conversationHistory.length > 0) && (
+            <div className="mt-8 bg-gray-50 p-6 rounded-lg border border-gray-200 shadow-inner">
               <h2 className="text-xl font-semibold mb-4 text-gray-800 flex items-center">
-                {/* Result Icon SVG */}
-                 <svg className="w-6 h-6 text-blue-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                <svg className="w-6 h-6 text-blue-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                 AI Analysis Results
               </h2>
-              {/* Render response using dangerouslySetInnerHTML */}
-              <div
-                className="prose prose-blue max-w-none text-gray-700" // Ensure Tailwind prose plugin is set up if using these classes
-                dangerouslySetInnerHTML={{ __html: response }}
-              />
+
+              {/* Initial Analysis */}
+              {response && (
+                <div className="prose prose-blue max-w-none text-gray-700 mb-6">
+                  <h3 className="text-lg font-medium text-gray-800">Initial Analysis</h3>
+                  <div dangerouslySetInnerHTML={{ __html: response }} />
+                </div>
+              )}
+
+              {/* Conversation History */}
+              {conversationHistory.length > 0 && (
+                <div className="mt-6">
+                  <h3 className="text-lg font-medium text-gray-800 mb-4">Follow-up Discussion</h3>
+                  <div className="space-y-4">
+                    {conversationHistory.map((item, index) => (
+                      <div 
+                        key={index} 
+                        className={`p-3 rounded-lg ${
+                          item.type === 'question' 
+                            ? 'bg-blue-50 text-blue-800' 
+                            : item.type === 'answer'
+                            ? 'bg-gray-50 text-gray-800'
+                            : 'bg-green-50 text-green-800'
+                        }`}
+                      >
+                        <p className="text-sm font-medium mb-1">
+                          {item.type === 'question' ? '❓ Question:' 
+                           : item.type === 'answer' ? '💡 Answer:' 
+                           : '📋 Summary:'}
+                        </p>
+                        <div dangerouslySetInnerHTML={{ __html: item.content }} />
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Follow-up Question Input */}
+                  <div className="mt-6">
+                    <label className="block text-gray-700 font-medium mb-2">
+                      Ask a Follow-up Question
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={followUpQuestion}
+                        onChange={(e) => setFollowUpQuestion(e.target.value)}
+                        placeholder="Ask about specific details..."
+                        className="flex-1 p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!followUpQuestion) return;
+                          setLoading(true);
+                          try {
+                            await handleFollowUpQuestion(followUpQuestion);
+                            setFollowUpQuestion("");
+                          } catch (error) {
+                            console.error("Follow-up error:", error);
+                          }
+                          setLoading(false);
+                        }}
+                        disabled={loading || !followUpQuestion}
+                        className="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors disabled:bg-gray-400"
+                      >
+                        Ask
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
